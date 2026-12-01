@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Star</title>
+<script src="/__designai/kit/v1.js"></script>
+</head>
+<body>
+<script>
+const TAU = Math.PI * 2;
+// A star is a list of spikes: angle (radians) and how far out it reaches (0 = folded into the inner circle, 1 = full point).
+const target = (n, len) => Array.from({ length: Math.max(n, len) }, (_, i) => i < n ? { ang: i * TAU / n, out: 1 } : { ang: TAU, out: 0 });
+const lerp = (a, b, t) => a + (b - a) * t;
+const mix = (from, to, t) => to.map((p, i) => ({ ang: lerp(from[i].ang, p.ang, t), out: lerp(from[i].out, p.out, t) }));
+
+// Transition state lives between draws: when Points changes, spikes slide from where they are to the new count.
+let from = null, to = null, count = 0, start = 0, last = null, frame = 0;
+
+DesignAIKit.tool({
+  kit: 1,
+  name: "Star",
+  description: "A star outline with 4 to 40 points that morph when the count changes.",
+  settings: [
+    {
+      title: "Star",
+      controls: [
+        { type: "slider", key: "points", label: "Points", default: 5, min: 4, max: 40, step: 1 },
+        { type: "slider", key: "inner", label: "Inner radius", default: 45, min: 5, max: 95, step: 1, unit: "%" },
+        { type: "slider", key: "size", label: "Size", default: 80, min: 20, max: 100, step: 1, unit: "%" },
+        { type: "slider", key: "stroke", label: "Line width", default: 6, min: 1, max: 40, step: 0.5, unit: "px" },
+        { type: "slider", key: "rotate", label: "Rotation", default: 0, min: -180, max: 180, step: 1, unit: "°", detents: [0] },
+        { type: "segmented", key: "join", label: "Corners", default: "miter", options: [{ value: "miter", label: "Sharp" }, { value: "round", label: "Round" }] },
+      ],
+    },
+    {
+      title: "Transition",
+      controls: [
+        { type: "timing", key: "transition", label: "Points change", default: { mode: "time", bounce: 0.2, duration: 0.6 } },
+      ],
+    },
+  ],
+  colors: {
+    roles: ["background", { role: "text", label: "Outline" }],
+    default: { background: "#ffffff", text: "#000000" },
+  },
+  thumbnail: { settings: { points: 8 } },
+  output: {
+    sizes: [
+      { id: "square", label: "Square", width: 1080, height: 1080 },
+      { id: "slide", label: "Slide", width: 1280, height: 800 },
+    ],
+    custom: true,
+    transparent: true,
+  },
+  draw: function draw(ctx, d) {
+    const W = d.size.width, H = d.size.height, s = d.settings, c = d.colors;
+    const timing = DesignAIKit.timing(s.transition);
+    const progress = () => timing.at((performance.now() - start) / 1000); // bounce overshoots past 1: spikes swing further, then settle
+
+    if (s.points !== count) {
+      // Start from wherever the spikes are now, so changing mid-transition doesn't jump.
+      const now = from ? mix(from, to, progress()) : target(count, 0);
+      const len = Math.max(now.length, s.points);
+      from = now.concat(target(0, len).slice(now.length)); // pad with folded spikes
+      to = target(s.points, len);
+      count = s.points; start = performance.now();
+    }
+    const t = from ? progress() : 1;
+    const done = !from || (performance.now() - start) / 1000 > (s.transition.duration || 1) + 0.5;
+    const spikes = done ? target(count, 0) : mix(from, to, t);
+    if (done) from = null;
+
+    if (!d.transparent) { ctx.fillStyle = c.background; ctx.fillRect(0, 0, W, H); }
+    const R = Math.min(W, H) / 2 * s.size / 100, r = R * s.inner / 100, rot = (s.rotate - 90) * Math.PI / 180;
+    const pt = (ang, rad) => [W / 2 + Math.cos(ang + rot) * rad, H / 2 + Math.sin(ang + rot) * rad];
+    ctx.beginPath();
+    spikes.forEach((p, i) => {
+      const next = spikes[(i + 1) % spikes.length], nextAng = i === spikes.length - 1 ? next.ang + TAU : next.ang;
+      ctx.lineTo(...pt(p.ang, lerp(r, R, p.out)));
+      ctx.lineTo(...pt((p.ang + nextAng) / 2, r));
+    });
+    ctx.closePath();
+    ctx.strokeStyle = c.text; ctx.lineWidth = s.stroke * Math.min(W, H) / 1080;
+    ctx.lineJoin = s.join; ctx.miterLimit = 20;
+    ctx.stroke();
+
+    // ponytail: the kit redraws on settings changes only, so mid-transition we repaint the same canvas ourselves.
+    // If ToolKit has a "request redraw" API, use that instead.
+    if (!done && !d.export) {
+      last = [ctx, d];
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => { const [x, y] = last; x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, x.canvas.width, x.canvas.height); x.restore(); draw(x, y); });
+    }
+  },
+});
+</script>
+</body>
+</html>
